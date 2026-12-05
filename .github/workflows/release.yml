@@ -1,0 +1,166 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  wasm:
+    name: Build WASM package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Verify tag matches package versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          cargo_ver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+          py_ver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' bindings/python/pyproject.toml | head -n 1)
+          js_ver=$(node -p "require('./bindings/wasm/package.json').version")
+          echo "tag=$tag cargo=$cargo_ver python=$py_ver wasm=$js_ver"
+          test "$tag" = "$cargo_ver"
+          test "$tag" = "$py_ver"
+          test "$tag" = "$js_ver"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
+
+      - name: Install binaryen (wasm-opt)
+        run: sudo apt-get update && sudo apt-get install -y binaryen
+
+      - name: Build WebAssembly module
+        run: sh bindings/wasm/build.sh
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Test WebAssembly package
+        working-directory: bindings/wasm
+        run: |
+          node --test test/*.test.js
+          bun test
+          npx -y -p typescript@5.9.3 tsc -p .
+
+      - name: Pack npm tarball
+        run: |
+          mkdir -p dist
+          cd bindings/wasm
+          npm pack --pack-destination ../../dist
+          ls -lh ../../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm-pkg
+          path: dist/pinakes-*.tgz
+          if-no-files-found: error
+
+  python-wheels:
+    name: Build Python wheel (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            os: ubuntu-22.04
+            target: x86_64
+            manylinux: "2014"
+            smoke_test: true
+          - label: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: "2014"
+            smoke_test: true
+          - label: macos-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+            manylinux: ""
+            smoke_test: true
+          - label: macos-x86_64
+            os: macos-15
+            target: x86_64-apple-darwin
+            manylinux: ""
+            smoke_test: false
+          - label: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            manylinux: ""
+            smoke_test: true
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.manylinux == ''
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --manifest-path bindings/python/Cargo.toml --out dist
+          manylinux: ${{ matrix.manylinux }}
+
+      - name: Smoke-test wheel
+        if: matrix.smoke_test
+        shell: bash
+        run: |
+          python -m pip install dist/*.whl pytest
+          python -m pytest bindings/python/tests -q
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.label }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [wasm, python-wheels]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Compute checksums
+        working-directory: release-assets
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Pinakes $GITHUB_REF_NAME" \
+            --generate-notes
