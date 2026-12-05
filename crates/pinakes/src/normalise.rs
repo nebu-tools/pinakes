@@ -327,6 +327,21 @@ fn split_top_level_delims(s: &str) -> Vec<&str> {
 /// Split `s` into byte-range atoms: balanced `(...)` groups stay intact, and other text splits
 /// on whitespace or before `(`.
 fn scan_atoms(s: &str) -> Vec<(usize, usize)> {
+    let mut paren_end = std::collections::HashMap::new();
+    if s.contains('(') {
+        let mut stack = Vec::new();
+        for (idx, c) in s.char_indices() {
+            match c {
+                '(' => stack.push(idx),
+                ')' => {
+                    if let Some(open) = stack.pop() {
+                        paren_end.insert(open, idx + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     let mut atoms = Vec::new();
     let mut i = 0;
     while i < s.len() {
@@ -342,27 +357,10 @@ fn scan_atoms(s: &str) -> Vec<(usize, usize)> {
             break;
         }
         let start = i;
-        if s[i..].starts_with('(') {
-            let mut depth = 0usize;
-            let mut end = None;
-            for (rel, c) in s[i..].char_indices() {
-                match c {
-                    '(' => depth += 1,
-                    ')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = Some(i + rel + 1);
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if let Some(e) = end {
-                atoms.push((start, e));
-                i = e;
-                continue;
-            }
+        if let Some(&e) = paren_end.get(&start) {
+            atoms.push((start, e));
+            i = e;
+            continue;
         }
         while i < s.len() {
             let ch = s[i..].chars().next().unwrap();
@@ -404,6 +402,18 @@ fn isbn_token_digits(tok: &str) -> Option<usize> {
     (digits > 0).then_some(digits)
 }
 
+fn strip_attached_isbn_prefix(tok: &str) -> &str {
+    for p in ["isbn-13:", "isbn-10:", "isbn13:", "isbn10:", "isbn:"] {
+        if tok.len() > p.len()
+            && tok.is_char_boundary(p.len())
+            && tok[..p.len()].eq_ignore_ascii_case(p)
+        {
+            return &tok[p.len()..];
+        }
+    }
+    tok
+}
+
 fn split_segment_units(kind: IdKind, seg: &str) -> Vec<&str> {
     let atoms = scan_atoms(seg);
     let mut units = Vec::new();
@@ -422,7 +432,8 @@ fn split_segment_units(kind: IdKind, seg: &str) -> Vec<&str> {
         let body_start_idx = i;
         let mut body_end_idx = i;
         if kind == IdKind::Isbn {
-            if let Some(first_digits) = isbn_token_digits(&seg[atoms[i].0..atoms[i].1]) {
+            let first_tok = strip_attached_isbn_prefix(&seg[atoms[i].0..atoms[i].1]);
+            if let Some(first_digits) = isbn_token_digits(first_tok) {
                 if first_digits < 10 {
                     let mut total = first_digits;
                     let mut best_valid = None;
@@ -1007,5 +1018,40 @@ mod tests {
                 lib.diagnostics
             );
         }
+    }
+
+    #[test]
+    fn attached_prefix_spaced_isbn_and_unmatched_parens_stay_fast() {
+        for input in [
+            "ISBN:978 0 306 40615 7; 0-8044-2957-X",
+            "ISBN:978 0 306 40615 7 0-8044-2957-X",
+            "isbn-13:978 0 306 40615 7 (pbk.) 0-8044-2957-X (hardback)",
+        ] {
+            let mut r = Reference {
+                isbn: Some(input.into()),
+                ..Default::default()
+            };
+            let diags = normalise(&mut r);
+            assert_eq!(
+                r.isbn.as_deref(),
+                Some("9780306406157 9780804429573"),
+                "{input}"
+            );
+            assert!(diags.is_empty(), "{input}: {diags:?}");
+        }
+
+        let start = std::time::Instant::now();
+        let mut r = Reference {
+            issn: Some(format!("1234-5679 {}", "(".repeat(16_000))),
+            ..Default::default()
+        };
+        let diags = normalise(&mut r);
+        assert_eq!(r.issn.as_deref(), Some("1234-5679"));
+        assert!(!diags.is_empty());
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "unmatched '(' scan took {:?}",
+            start.elapsed()
+        );
     }
 }
