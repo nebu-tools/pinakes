@@ -870,14 +870,18 @@ fn balanced_whole(s: &str) -> bool {
 }
 
 fn make(first: &str, von: &str, last: &str, jr: &str) -> Name {
-    if last.trim().is_empty() && first.trim().is_empty() {
+    let given = txt(first);
+    let particle = txt(von);
+    let family = txt(last);
+    let suffix = txt(jr);
+    if given.is_none() && particle.is_none() && family.is_none() && suffix.is_none() {
         return Name::default();
     }
     Name {
-        given: txt(first),
-        particle: txt(von),
-        family: txt(last).or_else(|| txt(von)),
-        suffix: txt(jr),
+        given,
+        family: family.or_else(|| particle.clone()),
+        particle,
+        suffix,
         ..Name::default()
     }
 }

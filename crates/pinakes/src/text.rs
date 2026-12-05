@@ -320,10 +320,24 @@ pub fn squash(s: &str) -> String {
     out
 }
 
-/// One line of text in the model's normal form: control characters removed, white space
-/// (line breaks included) squashed to single spaces, trimmed, NFC.
-pub fn clean_line(s: &str) -> String {
-    let squashed = squash(&strip_controls(s));
+/// Counts of destructive removals made while cleaning text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Stripped {
+    pub controls: usize,
+    pub boms: usize,
+}
+
+impl Stripped {
+    pub(crate) fn add(&mut self, other: Stripped) {
+        self.controls += other.controls;
+        self.boms += other.boms;
+    }
+}
+
+/// Squash whitespace on a single line and normalise to NFC, leaving control characters and BOMs
+/// for `normalise` to strip and report.
+pub(crate) fn tidy_line(s: &str) -> String {
+    let squashed = squash(s);
     if squashed.is_ascii() {
         squashed
     } else {
@@ -331,15 +345,14 @@ pub fn clean_line(s: &str) -> String {
     }
 }
 
-/// Text that may run over several lines (an abstract, a note) in normal form: each line as
-/// [`clean_line`] makes it, paragraphs separated by one empty line, no empty lines at either
-/// end.
-pub fn clean_lines(s: &str) -> String {
-    let s = strip_controls(&s.replace("\r\n", "\n").replace('\r', "\n"));
-    let mut out = String::with_capacity(s.len());
+/// Squash whitespace on each line and collapse blank lines, leaving control characters and BOMs
+/// for `normalise` to strip and report.
+pub(crate) fn tidy_lines(s: &str) -> String {
+    let norm = s.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::with_capacity(norm.len());
     let mut blank = false;
-    for line in s.split(['\n', '\u{2028}', '\u{2029}']) {
-        let line = clean_line(line);
+    for line in norm.split(['\n', '\u{2028}', '\u{2029}']) {
+        let line = tidy_line(line);
         if line.is_empty() {
             blank = !out.is_empty();
             continue;
@@ -353,15 +366,43 @@ pub fn clean_lines(s: &str) -> String {
     out
 }
 
-/// Control characters other than white space removed.
-/// Control characters other than whitespace, and byte-order marks, which reading removes from
-/// the text anyway.
-fn strip_controls(s: &str) -> String {
+/// One line of text in the model's normal form: control characters removed, white space
+/// (line breaks included) squashed to single spaces, trimmed, NFC.
+pub(crate) fn clean_line_counted(s: &str) -> (String, Stripped) {
+    let (cleaned, counts) = strip_controls_counted(s);
+    (tidy_line(&cleaned), counts)
+}
+
+/// Text that may run over several lines (an abstract, a note) in normal form: each line as
+/// [`clean_line_counted`] makes it, paragraphs separated by one empty line, no empty lines at
+/// either end.
+pub fn clean_lines(s: &str) -> String {
+    clean_lines_counted(s).0
+}
+
+pub(crate) fn clean_lines_counted(s: &str) -> (String, Stripped) {
+    let (cleaned, counts) = strip_controls_counted(&s.replace("\r\n", "\n").replace('\r', "\n"));
+    (tidy_lines(&cleaned), counts)
+}
+
+/// Remove control characters other than whitespace, and byte-order marks, counting each.
+fn strip_controls_counted(s: &str) -> (String, Stripped) {
     let stray = |c: char| c == '\u{FEFF}' || (c.is_control() && !c.is_whitespace());
     if !s.chars().any(stray) {
-        return s.to_string();
+        return (s.to_string(), Stripped::default());
     }
-    s.chars().filter(|&c| !stray(c)).collect()
+    let mut counts = Stripped::default();
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c == '\u{FEFF}' {
+            counts.boms += 1;
+        } else if c.is_control() && !c.is_whitespace() {
+            counts.controls += 1;
+        } else {
+            out.push(c);
+        }
+    }
+    (out, counts)
 }
 
 /// Remove the inline HTML that CSL allows in titles (`<i>`, `<b>`, `<sup>`, `<sub>`,
