@@ -397,12 +397,13 @@ fn convert_at(src: &str, depth: usize) -> String {
 }
 
 /// LaTeX to text: accents composed, symbols and dashes as Unicode, markup as CSL HTML, braces
-/// dropped, whitespace squashed.
+/// dropped, whitespace squashed. Non-whitespace control characters and BOMs are left for
+/// `normalise` to strip and report.
 pub fn latex_to_text(s: &str) -> String {
     if !s.contains(['\\', '{', '}', '~', '$', '-', '`', '\'', '%']) {
-        return crate::text::clean_line(s);
+        return crate::text::tidy_line(s);
     }
-    crate::text::clean_line(&convert(s).replace(['\u{00A0}', '\u{0}'], " "))
+    crate::text::tidy_line(&convert(s).replace(['\u{00A0}', '\u{0}'], " "))
 }
 
 /// LaTeX to text that may hold paragraphs: as [`latex_to_text`], with `\par` and blank
@@ -417,7 +418,7 @@ pub fn latex_to_lines(s: &str) -> String {
         let converted = convert(block).replace('\u{00A0}', " ");
         paragraphs.push(converted.replace('\u{0}', "\n"));
     }
-    crate::text::clean_lines(&paragraphs.join("\n\n"))
+    crate::text::tidy_lines(&paragraphs.join("\n\n"))
 }
 
 fn reverse_accent(mark: char) -> Option<&'static str> {

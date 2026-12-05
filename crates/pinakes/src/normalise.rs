@@ -287,65 +287,180 @@ fn has_unknown_extra(n: &crate::model::Name) -> bool {
     })
 }
 
-/// Split an ISBN or ISSN field that holds multiple values separated by `;`, `,`, line breaks, or
-/// spaces. A single value with a trailing parenthetical qualifier such as `(Print)` or `(pbk.)`
-/// returns `None`.
+/// Split an ISBN or ISSN field into identifier units separated by `;`, `,`, line breaks, or
+/// spaces. Parenthetical qualifiers such as `(Print)` or `(pbk.)` stay attached to the
+/// preceding identifier, and spaced ISBNs stay grouped. A single unit returns `None`.
 fn split_multi_id(kind: IdKind, raw: &str) -> Option<Vec<&str>> {
-    if raw.contains([';', ',', '\n']) {
-        let parts: Vec<&str> = raw
-            .split([';', ',', '\n'])
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect();
-        if parts.len() > 1 {
-            return Some(parts);
+    let mut parts = Vec::new();
+    for seg in split_top_level_delims(raw) {
+        parts.extend(split_segment_units(kind, seg));
+    }
+    (parts.len() > 1).then_some(parts)
+}
+
+/// Split `s` on `;`, `,`, or `\n` outside parentheses.
+fn split_top_level_delims(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ';' | ',' | '\n' if depth == 0 => {
+                let piece = s[start..i].trim();
+                if !piece.is_empty() {
+                    parts.push(piece);
+                }
+                start = i + c.len_utf8();
+            }
+            _ => {}
         }
     }
-    let has_trailing_tokens = if id::normalise(kind, raw).is_err() {
-        true
-    } else {
-        let mut s = raw
-            .trim()
-            .trim_matches(|c: char| c == '<' || c == '>' || c == '"');
-        let prefixes: &[&str] = match kind {
-            IdKind::Isbn => &[
-                "isbn-13:", "isbn-10:", "isbn13:", "isbn10:", "isbn:", "isbn",
-            ],
-            IdKind::Issn => &["eissn:", "issn:", "issn"],
-            _ => &[],
-        };
-        for prefix in prefixes {
-            if s.len() >= prefix.len()
-                && s.is_char_boundary(prefix.len())
-                && s[..prefix.len()].eq_ignore_ascii_case(prefix)
-            {
-                s = s[prefix.len()..].trim();
+    let tail = s[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
+/// Split `s` into byte-range atoms: balanced `(...)` groups stay intact, and other text splits
+/// on whitespace or before `(`.
+fn scan_atoms(s: &str) -> Vec<(usize, usize)> {
+    let mut atoms = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        while i < s.len() {
+            let ch = s[i..].chars().next().unwrap();
+            if ch.is_whitespace() {
+                i += ch.len_utf8();
+            } else {
                 break;
             }
         }
-        let tail = match kind {
-            IdKind::Isbn => s
-                .trim_start_matches(|c: char| {
-                    c.is_ascii_digit()
-                        || matches!(c, '-' | ' ' | 'X' | 'x' | '\u{2010}'..='\u{2015}')
-                })
-                .trim(),
-            IdKind::Issn => s
-                .trim_start_matches(|c: char| {
-                    c.is_ascii_digit() || matches!(c, '-' | 'X' | 'x' | '\u{2010}'..='\u{2015}')
-                })
-                .trim(),
-            _ => "",
-        };
-        !tail.is_empty() && !tail.starts_with('(')
+        if i >= s.len() {
+            break;
+        }
+        let start = i;
+        if s[i..].starts_with('(') {
+            let mut depth = 0usize;
+            let mut end = None;
+            for (rel, c) in s[i..].char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(i + rel + 1);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(e) = end {
+                atoms.push((start, e));
+                i = e;
+                continue;
+            }
+        }
+        while i < s.len() {
+            let ch = s[i..].chars().next().unwrap();
+            if ch.is_whitespace() || (i > start && ch == '(') {
+                break;
+            }
+            i += ch.len_utf8();
+        }
+        atoms.push((start, i));
+    }
+    atoms
+}
+
+fn is_paren_group(s: &str, range: (usize, usize)) -> bool {
+    let tok = &s[range.0..range.1];
+    tok.starts_with('(') && tok.ends_with(')')
+}
+
+fn is_id_prefix(kind: IdKind, tok: &str) -> bool {
+    let prefixes: &[&str] = match kind {
+        IdKind::Isbn => &[
+            "isbn-13:", "isbn-10:", "isbn13:", "isbn10:", "isbn:", "isbn",
+        ],
+        IdKind::Issn => &["eissn:", "issn:", "issn"],
+        _ => &[],
     };
-    if has_trailing_tokens {
-        let parts: Vec<&str> = raw.split_whitespace().collect();
-        if parts.len() > 1 {
-            return Some(parts);
+    prefixes.iter().any(|p| tok.eq_ignore_ascii_case(p))
+}
+
+fn isbn_token_digits(tok: &str) -> Option<usize> {
+    let mut digits = 0usize;
+    for c in tok.chars() {
+        if c.is_ascii_digit() || matches!(c, 'X' | 'x') {
+            digits += 1;
+        } else if !matches!(c, '-' | '\u{2010}'..='\u{2015}') {
+            return None;
         }
     }
-    None
+    (digits > 0).then_some(digits)
+}
+
+fn split_segment_units(kind: IdKind, seg: &str) -> Vec<&str> {
+    let atoms = scan_atoms(seg);
+    let mut units = Vec::new();
+    let mut i = 0;
+    while i < atoms.len() {
+        let unit_start = atoms[i].0;
+        let tok = &seg[atoms[i].0..atoms[i].1];
+        if is_paren_group(seg, atoms[i]) {
+            units.push(tok);
+            i += 1;
+            continue;
+        }
+        if is_id_prefix(kind, tok) && i + 1 < atoms.len() && !is_paren_group(seg, atoms[i + 1]) {
+            i += 1;
+        }
+        let body_start_idx = i;
+        let mut body_end_idx = i;
+        if kind == IdKind::Isbn {
+            if let Some(first_digits) = isbn_token_digits(&seg[atoms[i].0..atoms[i].1]) {
+                if first_digits < 10 {
+                    let mut total = first_digits;
+                    let mut best_valid = None;
+                    let mut best_len = None;
+                    let mut j = i + 1;
+                    while j < atoms.len() {
+                        let Some(d) = isbn_token_digits(&seg[atoms[j].0..atoms[j].1]) else {
+                            break;
+                        };
+                        total += d;
+                        if total > 13 {
+                            break;
+                        }
+                        if total == 10 || total == 13 {
+                            let candidate = &seg[atoms[body_start_idx].0..atoms[j].1];
+                            if id::isbn(candidate).is_ok() {
+                                best_valid = Some(j);
+                            } else if best_len.is_none() {
+                                best_len = Some(j);
+                            }
+                        }
+                        j += 1;
+                    }
+                    if let Some(end_j) = best_valid.or(best_len) {
+                        body_end_idx = end_j;
+                    }
+                }
+            }
+        }
+        let mut unit_end = atoms[body_end_idx].1;
+        i = body_end_idx + 1;
+        while i < atoms.len() && is_paren_group(seg, atoms[i]) {
+            unit_end = atoms[i].1;
+            i += 1;
+        }
+        units.push(&seg[unit_start..unit_end]);
+    }
+    units
 }
 
 /// Zotero writes identifiers it has no field for into its Extra field, one `Key: value` per
@@ -702,5 +817,195 @@ mod tests {
         assert_eq!(r.title.as_deref(), Some("Café moths at dusk"));
         assert_eq!(r.page.as_deref(), Some("301-310"));
         assert_eq!(r.keywords, vec!["Moths", "Dusk"]);
+    }
+
+    #[test]
+    fn qualified_and_spaced_multi_ids_keep_all_valid_values() {
+        // Space-separated qualified ISSNs keep both values without diagnostics.
+        let mut r = Reference {
+            issn: Some("1234-5679 (Print) 2345-6787 (Online)".into()),
+            ..Reference::default()
+        };
+        assert!(normalise(&mut r).is_empty());
+        assert_eq!(r.issn.as_deref(), Some("1234-5679 2345-6787"));
+        let before = r.clone();
+        assert!(normalise(&mut r).is_empty());
+        assert_eq!(r, before);
+
+        // Newline-separated qualified ISSNs keep both values without diagnostics.
+        let mut r = Reference {
+            issn: Some("1234-5679 (Print)\n2345-6787 (Online)".into()),
+            ..Reference::default()
+        };
+        assert!(normalise(&mut r).is_empty());
+        assert_eq!(r.issn.as_deref(), Some("1234-5679 2345-6787"));
+
+        // Space-separated qualified ISBNs keep both values without diagnostics.
+        let mut r = Reference {
+            isbn: Some("978-0-306-40615-7 (pbk.) 0-8044-2957-X (hardback)".into()),
+            ..Reference::default()
+        };
+        assert!(normalise(&mut r).is_empty());
+        assert_eq!(r.isbn.as_deref(), Some("9780306406157 9780804429573"));
+        let before = r.clone();
+        assert!(normalise(&mut r).is_empty());
+        assert_eq!(r, before);
+
+        // Single spaced ISBN stays intact without diagnostics.
+        let mut r = Reference {
+            isbn: Some("978 0 306 40615 7".into()),
+            ..Reference::default()
+        };
+        assert!(normalise(&mut r).is_empty());
+        assert_eq!(r.isbn.as_deref(), Some("9780306406157"));
+
+        // Spaced ISBN alongside another ISBN keeps both without diagnostics.
+        let mut r = Reference {
+            isbn: Some("978 0 306 40615 7 0-8044-2957-X".into()),
+            ..Reference::default()
+        };
+        assert!(normalise(&mut r).is_empty());
+        assert_eq!(r.isbn.as_deref(), Some("9780306406157 9780804429573"));
+        let before = r.clone();
+        assert!(normalise(&mut r).is_empty());
+        assert_eq!(r, before);
+
+        // Mixed valid and invalid qualified ISSNs keep the valid one and warn on the bad one.
+        let mut r = Reference {
+            issn: Some("1234-5679 (Print) 2345-6780 (Online)".into()),
+            ..Reference::default()
+        };
+        let diags = normalise(&mut r);
+        assert_eq!(r.issn.as_deref(), Some("1234-5679"));
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code, "id.invalid-issn");
+        assert_eq!(diags[0].field.as_deref(), Some("ISSN"));
+        assert!(
+            diags[0].message.contains("2345-6780"),
+            "{}",
+            diags[0].message
+        );
+        let before = r.clone();
+        assert!(normalise(&mut r).is_empty());
+        assert_eq!(r, before);
+
+        // Mixed valid and invalid qualified ISBNs keep the valid one and warn on the bad one.
+        let mut r = Reference {
+            isbn: Some("978-0-306-40615-7 (pbk.) 978-0-306-40615-8 (hardback)".into()),
+            ..Reference::default()
+        };
+        let diags = normalise(&mut r);
+        assert_eq!(r.isbn.as_deref(), Some("9780306406157"));
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code, "id.invalid-isbn");
+        assert_eq!(diags[0].field.as_deref(), Some("ISBN"));
+        assert!(
+            diags[0].message.contains("978-0-306-40615-8"),
+            "{}",
+            diags[0].message
+        );
+        let before = r.clone();
+        assert!(normalise(&mut r).is_empty());
+        assert_eq!(r, before);
+    }
+
+    #[test]
+    fn partial_names_survive_normalise_and_csl_round_trip() {
+        let json =
+            r#"[{"id":"1","type":"book","title":"T","author":[{"family":" ","suffix":"Jr."}]}]"#;
+        let lib = read(json.as_bytes(), Some(Format::CslJson));
+        assert!(lib.diagnostics.is_empty(), "{:?}", lib.diagnostics);
+        assert_eq!(lib.references[0].author.len(), 1);
+        assert_eq!(lib.references[0].author[0].family, None);
+        assert_eq!(lib.references[0].author[0].suffix.as_deref(), Some("Jr."));
+
+        let written = write(&lib.references, Format::CslJson).unwrap();
+        assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
+        let back = read(written.text.as_bytes(), Some(Format::CslJson));
+        assert!(back.diagnostics.is_empty(), "{:?}", back.diagnostics);
+        assert_eq!(back.references[0].author.len(), 1);
+        assert_eq!(back.references[0].author[0].suffix.as_deref(), Some("Jr."));
+
+        let mut r = Reference {
+            id: "2".into(),
+            kind: "book".into(),
+            title: Some("T".into()),
+            author: vec![
+                Name {
+                    particle: Some("van".into()),
+                    ..Name::default()
+                },
+                Name {
+                    dropping_particle: Some("de".into()),
+                    ..Name::default()
+                },
+                Name {
+                    suffix: Some("Jr.".into()),
+                    ..Name::default()
+                },
+            ],
+            ..Reference::default()
+        };
+        let diags = normalise(&mut r);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(r.author.len(), 3);
+        assert_eq!(r.author[0].particle.as_deref(), Some("van"));
+        assert_eq!(r.author[1].dropping_particle.as_deref(), Some("de"));
+        assert_eq!(r.author[2].suffix.as_deref(), Some("Jr."));
+
+        let written = write(std::slice::from_ref(&r), Format::CslJson).unwrap();
+        assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
+        let back = read(written.text.as_bytes(), Some(Format::CslJson));
+        assert!(back.diagnostics.is_empty(), "{:?}", back.diagnostics);
+        assert_eq!(back.references[0].author, r.author);
+    }
+
+    #[test]
+    fn csl_json_keyword_controls_and_bom_are_reported() {
+        let json = r#"[{"id":"1","type":"book","title":"T","keyword":["A\u0007B","\uFEFF"]}]"#;
+        let lib = read(json.as_bytes(), Some(Format::CslJson));
+        assert_eq!(lib.references[0].keywords, vec!["AB"]);
+        assert!(
+            lib.diagnostics.iter().any(|d| {
+                d.severity == Severity::Warning
+                    && d.code == "text.control-chars"
+                    && d.record == Some(0)
+                    && d.field.as_deref() == Some("keyword")
+            }),
+            "{:?}",
+            lib.diagnostics
+        );
+        assert!(
+            lib.diagnostics.iter().any(|d| {
+                d.severity == Severity::Info
+                    && d.code == "text.bom"
+                    && d.record == Some(0)
+                    && d.field.as_deref() == Some("keyword")
+            }),
+            "{:?}",
+            lib.diagnostics
+        );
+    }
+
+    #[test]
+    fn bibtex_controls_are_reported_per_field() {
+        let bib = "@book{x,title={A\x07B},abstract={C\x07D},author={E\x07F}}";
+        let lib = read(bib.as_bytes(), Some(Format::Bibtex));
+        assert_eq!(lib.references[0].title.as_deref(), Some("AB"));
+        assert_eq!(lib.references[0].abstract_text.as_deref(), Some("CD"));
+        assert_eq!(lib.references[0].author.len(), 1);
+        assert_eq!(lib.references[0].author[0].family.as_deref(), Some("EF"));
+        for field in ["title", "abstract", "author"] {
+            assert!(
+                lib.diagnostics.iter().any(|d| {
+                    d.severity == Severity::Warning
+                        && d.code == "text.control-chars"
+                        && d.record == Some(0)
+                        && d.field.as_deref() == Some(field)
+                }),
+                "missing diagnostic for {field}: {:?}",
+                lib.diagnostics
+            );
+        }
     }
 }

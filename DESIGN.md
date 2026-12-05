@@ -202,7 +202,7 @@ references that the caller makes or edits.
 Formatting normalisation is quiet: runs of white space (line breaks included) become one space,
 the ends are trimmed, text is put in Unicode NFC, page ranges become `301-310` (from `301--310`,
 `301 – 310` and similar forms), keywords are split on `,` and `;` and deduplicated without
-case, and names with no family, given, literal, or unknown CSL-JSON members are dropped. An
+case, and names with no family, given, particles, suffix, literal, or unknown CSL-JSON members are dropped. An
 abstract or a note keeps its line breaks and paragraphs. The same text tidying applies to each
 part of a name, a date's literal and raw text, publication types, and keywords.
 

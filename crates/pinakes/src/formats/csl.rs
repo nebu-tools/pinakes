@@ -207,14 +207,20 @@ fn names_of(v: &Value) -> Vec<Name> {
     r.author
 }
 
+/// Keywords extracted from a CSL-JSON value before normalisation.
+fn raw_keywords(v: &Value) -> Vec<String> {
+    match v {
+        Value::Array(a) => a.iter().filter_map(string_of).collect(),
+        Value::String(s) => vec![s.clone()],
+        _ => Vec::new(),
+    }
+}
+
 /// Keywords as the model holds them: single terms, split on commas and semicolons, each once.
+/// Used only to compare raw JSON against the normalised field.
 fn keyword_list(v: &Value) -> Vec<String> {
     let mut r = Reference {
-        keywords: match v {
-            Value::Array(a) => a.iter().filter_map(string_of).collect(),
-            Value::String(s) => vec![s.clone()],
-            _ => Vec::new(),
-        },
+        keywords: raw_keywords(v),
         ..Reference::default()
     };
     crate::normalise::normalise(&mut r);
@@ -767,7 +773,7 @@ pub fn from_value(
             "PMCID" | "pmcid" => r.pmcid = s(),
             "ISBN" | "isbn" => r.isbn = s(),
             "ISSN" | "issn" => r.issn = s(),
-            "keyword" => r.keywords = keyword_list(val),
+            "keyword" => r.keywords = raw_keywords(val),
             "author" | "editor" => {
                 let names: Vec<Name> = match val {
                     Value::Array(a) => a.iter().filter_map(parse_name_value).collect(),

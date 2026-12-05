@@ -201,7 +201,12 @@ impl Name {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.family.is_none() && self.given.is_none() && self.literal.is_none()
+        self.family.is_none()
+            && self.given.is_none()
+            && self.particle.is_none()
+            && self.dropping_particle.is_none()
+            && self.suffix.is_none()
+            && self.literal.is_none()
     }
 }
 
