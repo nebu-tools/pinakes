@@ -199,14 +199,24 @@ references that the caller makes or edits.
 | ISSN | `1234-5679` | with or without the hyphen; the check digit must be correct |
 | arXiv | `2101.00001v2` or `hep-th/9901001` | `arXiv:` prefixes and `arxiv.org/abs/` URLs |
 
-Text fields are tidied without a diagnostic. Control characters and byte-order marks are
-removed, runs of white space (line breaks included) become one space, the ends are trimmed, and
-the text is put in Unicode NFC. An abstract or a note keeps its line breaks and paragraphs.
-The same applies to each part of a name and to a date's literal form.
+Formatting normalisation is quiet: runs of white space (line breaks included) become one space,
+the ends are trimmed, text is put in Unicode NFC, page ranges become `301-310` (from `301--310`,
+`301 – 310` and similar forms), keywords are split on `,` and `;` and deduplicated without
+case, and names with no family, given, literal, or unknown CSL-JSON members are dropped. An
+abstract or a note keeps its line breaks and paragraphs. The same text tidying applies to each
+part of a name, a date's literal and raw text, publication types, and keywords.
 
-An identifier that cannot be read is kept in the record as it was. It gets an `id.invalid-…`
-warning, and duplicate finding ignores it. Page ranges become `301-310`, from `301--310`,
-`301 – 310` and similar forms.
+Removing non-whitespace control characters or byte-order marks is reported with the CSL-JSON
+field name: `text.control-chars` (`warning`) for control characters and `text.bom` (`info`) for
+byte-order marks. Running `normalise` a second time makes no further changes and emits no text
+diagnostics.
+
+An identifier that cannot be read is kept in the record as it was, with an `id.invalid-…`
+warning naming its field, and duplicate finding ignores it. When an ISBN or ISSN field holds
+several values separated by `;`, `,`, spaces, or line breaks and at least one is valid, the
+valid values are kept in normal form separated by spaces and each invalid token is dropped with
+an `id.invalid-isbn` or `id.invalid-issn` warning naming the field and the dropped value. When
+no token is valid, the field is kept as written with the warning.
 
 ### Key
 
