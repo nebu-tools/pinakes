@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -21,9 +25,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -50,7 +51,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@0.2.130
+      # CI verifies bindings and tests without paying full fat-LTO link cost;
+      # release.yml keeps full LTO and wasm-opt -Oz.
       - run: sh bindings/wasm/build.sh
+        env:
+          CARGO_PROFILE_WASM_LTO: "off"
+          CARGO_PROFILE_WASM_CODEGEN_UNITS: "16"
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -76,8 +82,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - run: python -m pip install "maturin>=1.7,<2" pytest
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv pip install --system "maturin>=1.7,<2" pytest
+      # CI verifies Python bindings without paying full fat-LTO link cost;
+      # release.yml builds wheels with full LTO.
       - run: maturin build --release --manifest-path bindings/python/Cargo.toml --out dist
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       - run: ls -l dist
-      - run: python -m pip install dist/*.whl
+      - run: uv pip install --system dist/*.whl
       - run: python -m pytest bindings/python/tests -q
