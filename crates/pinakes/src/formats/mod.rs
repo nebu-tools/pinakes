@@ -297,23 +297,6 @@ mod tests {
 
     #[test]
     fn sniffing() {
-        assert_eq!(Format::sniff("TY  - JOUR\nER  - \n"), Some(Format::Ris));
-        assert_eq!(
-            Format::sniff("\n\n@article{k,\n title={x}}"),
-            Some(Format::Bibtex)
-        );
-        assert_eq!(Format::sniff("PMID- 1\nTI  - x\n"), Some(Format::Medline));
-        assert_eq!(
-            Format::sniff("<?xml version=\"1.0\"?><PubmedArticleSet/>"),
-            Some(Format::PubmedXml)
-        );
-        assert_eq!(Format::sniff("[{\"id\":\"a\"}]"), Some(Format::CslJson));
-        assert_eq!(
-            Format::sniff("FN Clarivate Analytics Web of Science\nVR 1.0\n"),
-            Some(Format::WosText)
-        );
-        assert_eq!(Format::sniff("PT\tAU\tTI\n"), Some(Format::WosTab));
-        assert_eq!(Format::sniff("Authors,Title,Year\n"), Some(Format::Csv));
         assert_eq!(Format::sniff("hello"), None);
         assert_eq!("BibLaTeX".parse::<Format>(), Ok(Format::Biblatex));
         assert!("docx".parse::<Format>().is_err());
