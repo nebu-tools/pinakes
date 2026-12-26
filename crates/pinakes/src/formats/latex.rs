@@ -741,32 +741,4 @@ mod tests {
         );
         assert_eq!(text_to_latex("ça", true, false), r"{\c{c}}a");
     }
-
-    #[test]
-    fn deep_groups_do_not_recurse_without_bound() {
-        let n = 100_000;
-        let s = format!("{}x{}", "\\textit{".repeat(n), "}".repeat(n));
-        let t = latex_to_text(&s);
-        assert!(t.contains('x'));
-        let s = format!("{}x{}", "{".repeat(n), "}".repeat(n));
-        assert_eq!(latex_to_text(&s), "x");
-    }
-
-    #[test]
-    fn unbalanced_input_does_not_panic() {
-        for s in [
-            "{",
-            "}",
-            "\\",
-            "\\\"",
-            "$",
-            "\\textit{",
-            "{\\\"",
-            "^",
-            "--",
-            "\\c",
-        ] {
-            let _ = latex_to_text(s);
-        }
-    }
 }

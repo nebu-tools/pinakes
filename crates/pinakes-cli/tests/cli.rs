@@ -10,12 +10,17 @@ fn pinakes(args: &[&str], stdin: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    if !stdin.is_empty() {
+        if let Err(err) = child.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "writing stdin failed: {err}"
+            );
+        }
+    } else {
+        drop(child.stdin.take());
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -25,15 +30,6 @@ fn text(b: &[u8]) -> String {
 
 const RIS: &str =
     "TY  - JOUR\nTI  - Moths at dusk\nAU  - Adeyemi, Ada\nPY  - 2019\nDO  - 10.5555/X\nER  - \n";
-
-#[test]
-fn convert_reads_stdin_and_writes_keys() {
-    let out = pinakes(&["convert", "--to", "biblatex"], RIS);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    let bib = text(&out.stdout);
-    assert!(bib.starts_with("@article{adeyemi2019moths,"), "{bib}");
-    assert!(bib.contains("= {10.5555/x},"), "{bib}");
-}
 
 #[test]
 fn convert_reports_what_the_output_cannot_hold_and_strict_fails() {

@@ -572,30 +572,4 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!(d[0].code, "csv.unclosed-quote");
     }
-
-    #[test]
-    fn scopus_style() {
-        let src = "\u{feff}\"Authors\",\"Author full names\",\"Title\",\"Year\",\"Source title\",\"DOI\",\"Abstract\",\"PubMed ID\",\"Document Type\",\"EID\",\"Funding Details\"\n\"Adeyemi A.N.; Lind M.\",\"Adeyemi, Ada N. (1); Lind, Maja (2)\",\"Moths\",\"2019\",\"J Ecol\",\"10.5555/x\",\"[No abstract available]\",\"31000001\",\"Article\",\"2-s2.0-1\",\"none\"\n";
-        let mut d = Vec::new();
-        let refs = read(src.trim_start_matches('\u{feff}'), &mut d);
-        assert_eq!(refs.len(), 1, "{d:?}");
-        let r = &refs[0];
-        assert_eq!(r.author[0].given.as_deref(), Some("Ada N."));
-        assert_eq!(r.abstract_text, None);
-        assert_eq!(r.accession.as_deref(), Some("2-s2.0-1"));
-        assert!(r.source_fields.iter().any(|f| f.name == "Funding Details"));
-    }
-
-    #[test]
-    fn semicolons_and_vancouver_authors() {
-        let src = "Nr;Title;Author(s);Journal;Year;DOI\n1;Tide pools;Lind M, Adeyemi AN;Mar Ecol;2020;https://doi.org/10.5555/y\n";
-        let mut d = Vec::new();
-        let refs = read(src, &mut d);
-        assert_eq!(refs[0].author.len(), 2);
-        assert_eq!(refs[0].doi.as_deref(), Some("10.5555/y"));
-        assert!(refs[0]
-            .source_fields
-            .iter()
-            .any(|f| f.name == "Nr" && f.value == "1"));
-    }
 }

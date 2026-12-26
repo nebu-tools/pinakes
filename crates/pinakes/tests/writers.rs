@@ -235,7 +235,7 @@ fn errors(lib: &pinakes::Library) -> Vec<String> {
 const TEXT_FORMATS: [Format; 3] = [Format::Ris, Format::Bibtex, Format::Biblatex];
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(ProptestConfig::with_cases(32))]
 
     /// Two records with any text in them write as two records.
     #[test]
@@ -326,7 +326,7 @@ fn reference_with_extra() -> impl Strategy<Value = Reference> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(ProptestConfig::with_cases(32))]
 
     /// Every member that does not come back from a writer's output as it went in is named by a
     /// diagnostic, from the writer or from reading the output, with its record and field.

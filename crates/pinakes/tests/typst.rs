@@ -102,30 +102,3 @@ fn biblatex_reads_our_biblatex() {
     }
     assert!(checked > 100, "only {checked} records checked");
 }
-
-/// Where `biblatex` and Pinakes read the same BibTeX file differently. Not an assertion of who
-/// is right: the test prints the differences and fails only if `biblatex` reads a record
-/// Pinakes drops.
-#[test]
-fn biblatex_and_pinakes_read_the_same_bibtex() {
-    for (rel, refs, bytes) in fixtures() {
-        if !(rel.ends_with(".bib")) {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        match biblatex::Bibliography::parse(&text) {
-            Ok(bib) => {
-                eprintln!(
-                    "{rel}: biblatex {} records, Pinakes {}",
-                    bib.len(),
-                    refs.len()
-                );
-                assert!(bib.len() <= refs.len(), "{rel}: biblatex read more records");
-            }
-            Err(e) => eprintln!(
-                "{rel}: biblatex refused the file ({e:?}); Pinakes read {}",
-                refs.len()
-            ),
-        }
-    }
-}

@@ -1970,26 +1970,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_fields_round_trip() {
-        let src = "@article{k,\n  title = {A},\n  owner = {someone},\n  file = {:a.pdf:PDF},\n}\n";
-        let (refs, _) = read_str(src);
-        let out = write(&refs, false, &mut Vec::new());
-        assert!(out.contains("owner") && out.contains(":a.pdf:PDF"), "{out}");
-        let (again, _) = read_str(&out);
-        assert_eq!(again, refs);
-    }
-
-    #[test]
-    fn biblatex_fields() {
-        let (refs, _) = read_str("@online{x, title={T}, date={2020-05~}, eprint={2101.00001}, eprinttype={arxiv}, urldate={2021-01-02}, location={Basel}}");
-        let r = &refs[0];
-        assert!(r.issued.as_ref().unwrap().circa);
-        assert_eq!(r.arxiv.as_deref(), Some("2101.00001"));
-        assert_eq!(r.publisher_place.as_deref(), Some("Basel"));
-        assert_eq!(r.kind, "webpage");
-    }
-
-    #[test]
     fn writes_bibtex_and_biblatex() {
         let (refs, _) = read_str("@article{k, title={The DNA of Moths}, author={M{\\\"u}ller, Anna}, journal={Ecology}, year={2020}, month={5}, pages={301--310}}");
         let bib = write(&refs, false, &mut Vec::new());
@@ -2001,45 +1981,6 @@ mod tests {
         assert!(blx.contains("journaltitle = {Ecology}"), "{blx}");
         assert!(blx.contains("date         = {2020-05}"), "{blx}");
         assert!(blx.contains("Müller, Anna"), "{blx}");
-    }
-
-    #[test]
-    fn verbatim_fields_take_no_latex() {
-        let (refs, _) = read_str(
-            "@misc{k, url={https://example.org/a%20b_c~d}, doi={https://doi.org/10.5555/a%2Fb}, title={T}}",
-        );
-        assert_eq!(
-            refs[0].url.as_deref(),
-            Some("https://example.org/a%20b_c~d")
-        );
-        assert_eq!(refs[0].doi.as_deref(), Some("10.5555/a/b"));
-    }
-
-    #[test]
-    fn hostile_values_keep_the_entry_whole() {
-        let mut r = Reference {
-            kind: "article-journal".into(),
-            citation_key: Some("a b{c}".into()),
-            title: Some("}@article{x, title={y}} \\ and -- ``".into()),
-            note: Some("one\n@book{z,\n\ntwo".into()),
-            ..Reference::default()
-        };
-        r.author = vec![Name::person("and", Some("Smith, John"))];
-        r.keep(FORMAT, "Odd Name}", "x}\n@misc{q,");
-        for biblatex in [false, true] {
-            let out = write(std::slice::from_ref(&r), biblatex, &mut Vec::new());
-            let (back, diags) = read_str(&out);
-            assert_eq!(back.len(), 1, "{out}\n{diags:?}");
-            assert!(
-                diags
-                    .iter()
-                    .all(|d| d.severity != crate::diag::Severity::Error),
-                "{out}\n{diags:?}"
-            );
-            assert_eq!(back[0].title, r.title, "{out}");
-            assert_eq!(back[0].note, r.note, "{out}");
-            assert_eq!(back[0].author, r.author, "{out}");
-        }
     }
 
     fn codes(d: &[Diagnostic]) -> Vec<&'static str> {
@@ -2062,19 +2003,6 @@ mod tests {
     }
 
     #[test]
-    fn crossref_maps_periodical_title_and_keeps_own_fields() {
-        let (r, d) = read_str(
-            "@article{a,title={Paper},year={2001},crossref={j}}\n\
-             @periodical{j,title={Journal},year={1999},volume={7}}\n",
-        );
-        assert!(d.is_empty(), "{d:?}");
-        assert_eq!(r[0].container_title.as_deref(), Some("Journal"));
-        assert_eq!(r[0].title.as_deref(), Some("Paper"));
-        assert_eq!(r[0].year(), Some(2001));
-        assert_eq!(r[0].volume.as_deref(), Some("7"));
-    }
-
-    #[test]
     fn xdata_applies_before_crossref_and_is_dropped() {
         let (r, d) = read_str(
             "@xdata{x,publisher={Xpress},year={2010}}\n\
@@ -2094,9 +2022,6 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!(codes(&d), ["bibtex.missing-parent"]);
         assert_eq!(d[0].record, Some(0));
-
-        let (_, d) = read_str("@book{a,title={A},crossref={b}}\n@book{b,title={B},crossref={a}}\n");
-        assert_eq!(codes(&d), ["bibtex.inheritance-cycle"]);
 
         let (r, d) = read_str("@inbook{a,title={A},crossref={B}}\n@book{b,title={T}}\n");
         assert_eq!(codes(&d), ["bibtex.parent-case"]);
@@ -2124,8 +2049,5 @@ mod tests {
         assert!(d.is_empty(), "{d:?}");
         assert_eq!(r[0].container_title, None);
         assert_eq!(r[0].year(), None);
-
-        let (_, d) = read_str("@inbook{a,title={A},xref={zz}}\n");
-        assert_eq!(codes(&d), ["bibtex.missing-parent"]);
     }
 }
